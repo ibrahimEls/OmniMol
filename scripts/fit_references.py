@@ -38,12 +38,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument(
         "--train",
-        default="/pscratch/sd/i/ibrahime/OmniCross_Datasets/oMol/train/train_4M/",
+        default="/train_4M/",
         help="Path to OMol25 train split (e.g., /.../train_4M)",
     )
     ap.add_argument(
         "--out",
-        default="/global/homes/i/ibrahime/OmniMol/OmniMol/assets/temp/",
+        default="OmniMol/assets/OMol_dataset_params/",
         help="Output directory for JSON files",
     )
     ap.add_argument(
