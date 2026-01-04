@@ -1,0 +1,8 @@
+{
+  "Zmax": 83,
+  "num_fitted": 3986754,
+  "ridge": 1e-08,
+  "energy_mean_residual": 0.0538,
+  "energy_std_residual": 0.2271,
+  "force_std": 1.2272726389521664
+}

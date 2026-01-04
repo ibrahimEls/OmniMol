@@ -1,0 +1,10 @@
+__pycache__/
+*.py[codz]
+*$py.class
+old*
+test*
+out*
+slurm-*
+*lightning_logs*
+.ipynb_checkpoints*
+.ruff_cache*
