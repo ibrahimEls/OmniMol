@@ -11,7 +11,6 @@ from tqdm import tqdm
 
 
 def _get_energy_eV(atoms) -> float:
-    """Robustly get total DFT energy in eV from ASE Atoms (OMol25 style)."""
     if "energy" in atoms.info:
         return float(atoms.info["energy"])
     if "total_energy" in atoms.info:
@@ -23,7 +22,6 @@ def _get_energy_eV(atoms) -> float:
 
 
 def _get_forces_eV_A(atoms):
-    """Get forces in eV/Å (for reporting global force std)."""
     if "forces" in atoms.arrays:
         return np.asarray(atoms.arrays["forces"], dtype=np.float64)
     return np.asarray(atoms.get_forces(), dtype=np.float64)
@@ -113,12 +111,12 @@ def main():
 
     hof_vec = np.zeros((Zmax + 1,), dtype=np.float64)
 
-    mask = A.sum(axis=0) != 0.0  
+    mask = A.sum(axis=0) != 0.0
     print(
         f"[INFO] Non-zero element columns (including index 0): {int(mask.sum())} / {Zmax + 1}"
     )
 
-    A_reduced = A[:, mask]  
+    A_reduced = A[:, mask]
     print(f"[INFO] Reduced design matrix shape: {A_reduced.shape}")
 
     print("[INFO] Solving linear least squares for element references...")
@@ -171,9 +169,7 @@ def main():
         )
 
     print(f"[DONE] Wrote offsets and stats to: {args.out}")
-    print(
-        " Use 'combined_offsets.json' as your dataset's element_offsets (in eV)."
-    )
+    print(" Use 'combined_offsets.json' as your dataset's element_offsets (in eV).")
 
 
 if __name__ == "__main__":
