@@ -11,6 +11,7 @@ from pytorch_lightning.callbacks import (
 from pytorch_lightning.loggers import CSVLogger, WandbLogger
 from pytorch_lightning.strategies import DDPStrategy
 from pytorch_lightning.utilities import rank_zero_only
+from torch.distributed.algorithms.ddp_comm_hooks.default_hooks import bf16_compress_hook
 
 from OmniMol.dataloader import OMol25DataModule
 from OmniMol.model import PETLightning
@@ -28,6 +29,8 @@ def str2bool(v):
 
 
 def main():
+    torch.set_float32_matmul_precision("medium")
+
     parser = argparse.ArgumentParser(
         description="Train PET model in PyTorch Lightning on OMol"
     )
@@ -103,6 +106,7 @@ def main():
     parser.add_argument("--rotation_augment", type=str2bool, default=False)
     parser.add_argument("--equivar", type=str2bool, default=False)
     parser.add_argument("--conservative", type=str2bool, default=False)
+    parser.add_argument("--gradient_checkpointing", type=str2bool, default=False)
     parser.add_argument("--direct_forces", type=str2bool, default=False)
     parser.add_argument("--use_100M", type=str2bool, default=False)
 
@@ -163,10 +167,10 @@ def main():
         save_tag = f"{args.model_size}_oMol_{args.dataset_size}_finetune_{args.fine_tune}_LoRA_only_{args.LoRA_only}_lr_factor_{args.lr_factor}"
 
     data_roots = {
-        "train": args.path + "oMol/train_full/train/"
+        "train": args.path + "oMol/train_full/"
         if args.use_100M
-        else args.path + "oMol/train/train_4M/",
-        "validation": args.path + "oMol/val/val/",
+        else args.path + "oMol/train_4M/",
+        "validation": args.path + "oMol/val/",
     }
 
     dm = OMol25DataModule(
@@ -225,6 +229,7 @@ def main():
         use_one_cyle=args.use_amp,
         equivar=args.equivar,
         conservative=args.conservative,
+        gradient_checkpointing=args.gradient_checkpointing,
         direct_forces=args.direct_forces,
     )
 
@@ -324,7 +329,9 @@ def main():
 
     lr_monitor = LearningRateMonitor(logging_interval="step")
     strategy = DDPStrategy(
-        find_unused_parameters=args.LoRA_only, gradient_as_bucket_view=True
+        find_unused_parameters=args.LoRA_only,
+        gradient_as_bucket_view=True,
+        ddp_comm_hook=bf16_compress_hook if args.use_amp else None,
     )
 
     trainer = Trainer(

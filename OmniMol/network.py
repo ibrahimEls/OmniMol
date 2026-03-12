@@ -1,5 +1,6 @@
 import torch
 import torch.nn as nn
+from torch.utils.checkpoint import checkpoint as grad_checkpoint
 
 from OmniMol.layers import (
     MLP,
@@ -47,6 +48,7 @@ class PET2(nn.Module):
         LoRARank=64,
         equivar=True,
         conservative=False,
+        gradient_checkpointing=False,
     ):
         super().__init__()
         self.mode = mode
@@ -75,6 +77,7 @@ class PET2(nn.Module):
             fine_tune=fine_tune,
             LoRARank=LoRARank,
             equivar=equivar,
+            gradient_checkpointing=gradient_checkpointing,
         )
 
         self.num_add = self.body.num_add
@@ -96,7 +99,7 @@ class PET2(nn.Module):
             num_add=self.num_add,
         )
 
-        if self.conservative:
+        if not self.conservative:
             self.force_head = PET_ForceHead_Direct(
                 3,
                 hidden_size,
@@ -364,6 +367,7 @@ class PET_body(nn.Module):
         fine_tune=False,
         LoRARank=64,
         equivar=True,
+        gradient_checkpointing=False,
     ):
         super().__init__()
         self.input_dim = input_dim
@@ -373,6 +377,7 @@ class PET_body(nn.Module):
         self.add_info = add_info
         self.fine_tune = fine_tune
         self.equivar = equivar
+        self.gradient_checkpointing = gradient_checkpointing
 
         if num_transformers == 8:
             ckpt_path = "pretrained/best_model_pretrain_s.pt"
@@ -573,7 +578,10 @@ class PET_body(nn.Module):
             x = self.embed_align(x, mask)
 
         for ib, blk in enumerate(self.in_blocks):
-            x = blk(x, mask=mask, attn_mask=attn_mask)
+            if self.training and self.gradient_checkpointing:
+                x = grad_checkpoint(blk, x, mask, attn_mask, use_reentrant=False)
+            else:
+                x = blk(x, mask=mask, attn_mask=attn_mask)
 
         x = self.norm(x) * mask
         return x, neighbors

@@ -1,8 +1,8 @@
-from typing import Any, Dict, Tuple
 import os
 import shutil
-import numpy as np
+from typing import Any, Dict, Tuple
 
+import numpy as np
 import torch
 import torch.amp as amp
 import torch.nn as nn
@@ -73,9 +73,10 @@ class PETLightning(LightningModule):
         use_one_cyle=False,
         equivar=True,
         conservative=False,
-        save_test = False,
-        save_tag = "",
-        use_test_set = False,
+        gradient_checkpointing=False,
+        save_test=False,
+        save_tag="",
+        use_test_set=False,
         **kwargs,
     ):
         super().__init__()
@@ -116,6 +117,7 @@ class PETLightning(LightningModule):
             LoRARank=LoRARank,
             equivar=equivar,
             conservative=conservative,
+            gradient_checkpointing=gradient_checkpointing,
         )
 
         self.loss_class = nn.CrossEntropyLoss(reduction="none")
@@ -157,12 +159,14 @@ class PETLightning(LightningModule):
             batch["Fp"].float(),
         )
         X, E_norm, F_norm = (
-            X.to(self.device),
-            E_norm.to(self.device),
-            F_norm.to(self.device),
+            X.to(self.device, non_blocking=True),
+            E_norm.to(self.device, non_blocking=True),
+            F_norm.to(self.device, non_blocking=True),
         )
 
-        n_atoms_per_sys = batch["num_part"].float().view(-1).to(self.device)
+        n_atoms_per_sys = (
+            batch["num_part"].float().view(-1).to(self.device, non_blocking=True)
+        )
         E_true_norm = E_norm.squeeze(-1)
 
         mask_atoms, mask_forces = _make_mask_from_X(X)
@@ -224,13 +228,15 @@ class PETLightning(LightningModule):
 
     def _step(self, batch, test=False):
         X = batch["X"].float()
-        X = X.to(self.device)
+        X = X.to(self.device, non_blocking=True)
 
         model_kwargs = {}
         if "pid" in batch and batch["pid"] is not None:
-            model_kwargs["pid"] = batch["pid"].to(self.device)
+            model_kwargs["pid"] = batch["pid"].to(self.device, non_blocking=True)
         if "add_info" in batch and batch["add_info"] is not None:
-            model_kwargs["add_info"] = batch["add_info"].to(self.device)
+            model_kwargs["add_info"] = batch["add_info"].to(
+                self.device, non_blocking=True
+            )
 
         with amp.autocast(enabled=self.use_amp, device_type="cuda"):
             if self.conservative:
@@ -297,11 +303,11 @@ class PETLightning(LightningModule):
         world = int(self.trainer.world_size)
 
         merged_stem = os.path.join(out_dir, self.s2ef_merged_name)
-        merged_ids_path    = merged_stem + "_ids.txt"
+        merged_ids_path = merged_stem + "_ids.txt"
         merged_energy_path = merged_stem + "_energy.bin"
         merged_natoms_path = merged_stem + "_natoms.bin"
         merged_forces_path = merged_stem + "_forces.bin"
-        merged_npz_path    = merged_stem + ".npz"
+        merged_npz_path = merged_stem + ".npz"
 
         def _copy_bytes(src, dst_fh):
             with open(src, "rb") as fsrc:
@@ -318,19 +324,20 @@ class PETLightning(LightningModule):
         shard_paths = []
 
         max_id_len = 1
-        with open(merged_ids_path, "w") as f_ids, \
-            open(merged_energy_path, "wb") as f_e, \
-            open(merged_natoms_path, "wb") as f_n, \
-            open(merged_forces_path, "wb") as f_f:
-
+        with (
+            open(merged_ids_path, "w") as f_ids,
+            open(merged_energy_path, "wb") as f_e,
+            open(merged_natoms_path, "wb") as f_n,
+            open(merged_forces_path, "wb") as f_f,
+        ):
             for r in range(world):
                 stem = os.path.join(out_dir, f"{base}_rank{r}")
                 ids_p = stem + "_ids.txt"
-                e_p   = stem + "_energy.bin"
-                n_p   = stem + "_natoms.bin"
-                f_p   = stem + "_forces.bin"
+                e_p = stem + "_energy.bin"
+                n_p = stem + "_natoms.bin"
+                f_p = stem + "_forces.bin"
 
-                shard_paths.extend([ids_p, e_p, n_p, f_p]) 
+                shard_paths.extend([ids_p, e_p, n_p, f_p])
 
                 # ids (text)
                 with open(ids_p, "r") as fr:
@@ -392,37 +399,45 @@ class PETLightning(LightningModule):
                 "n_systems": torch.zeros(1, device=device, dtype=torch.long),
                 "n_force_atoms": torch.zeros(1, device=device, dtype=torch.long),
             }
-        
+
         if self.save_test:
-            self.s2ef_merged_name = "s2ef_predictions_merged"   
-            self.s2ef_dump_npz = bool(getattr(self, "s2ef_dump_npz", True))  
-            self.s2ef_out_dir = str(getattr(self, "s2ef_out_dir",  f"/pscratch/sd/i/ibrahime/OmniCross_Datasets/out/{self.save_tag}/"))      # NEW
-            self.s2ef_out_name = str(getattr(self, "s2ef_out_name", f"s2ef_predictions")) 
-            self.s2ef_force_dtype = np.dtype(getattr(self, "s2ef_force_dtype", np.float32))  
-            self.s2ef_energy_dtype = np.dtype(getattr(self, "s2ef_energy_dtype", np.float64)) 
-            self.s2ef_merge_ranks = bool(getattr(self, "s2ef_merge_ranks", True))  
+            self.s2ef_merged_name = "s2ef_predictions_merged"
+            self.s2ef_dump_npz = bool(getattr(self, "s2ef_dump_npz", True))
+            self.s2ef_out_dir = str(
+                getattr(self, "s2ef_out_dir", f"outputs/s2ef/{self.save_tag}/")
+            )
+            self.s2ef_out_name = str(
+                getattr(self, "s2ef_out_name", f"s2ef_predictions")
+            )
+            self.s2ef_force_dtype = np.dtype(
+                getattr(self, "s2ef_force_dtype", np.float32)
+            )
+            self.s2ef_energy_dtype = np.dtype(
+                getattr(self, "s2ef_energy_dtype", np.float64)
+            )
+            self.s2ef_merge_ranks = bool(getattr(self, "s2ef_merge_ranks", True))
 
             if not self.s2ef_dump_npz:
                 return
 
-            os.makedirs(self.s2ef_out_dir, exist_ok=True) 
+            os.makedirs(self.s2ef_out_dir, exist_ok=True)
 
-            rank = int(getattr(self, "global_rank", 0))  
-            self._s2ef_rank = rank  
-            stem = os.path.join(self.s2ef_out_dir, f"{self.s2ef_out_name}_rank{rank}") 
+            rank = int(getattr(self, "global_rank", 0))
+            self._s2ef_rank = rank
+            stem = os.path.join(self.s2ef_out_dir, f"{self.s2ef_out_name}_rank{rank}")
 
-            self._s2ef_ids_path = stem + "_ids.txt"        
-            self._s2ef_energy_path = stem + "_energy.bin"  
-            self._s2ef_natoms_path = stem + "_natoms.bin"   
-            self._s2ef_forces_path = stem + "_forces.bin"  
+            self._s2ef_ids_path = stem + "_ids.txt"
+            self._s2ef_energy_path = stem + "_energy.bin"
+            self._s2ef_natoms_path = stem + "_natoms.bin"
+            self._s2ef_forces_path = stem + "_forces.bin"
 
-            self._s2ef_ids_fh = open(self._s2ef_ids_path, "w", buffering=1)  
-            self._s2ef_energy_fh = open(self._s2ef_energy_path, "wb")      
-            self._s2ef_natoms_fh = open(self._s2ef_natoms_path, "wb")      
-            self._s2ef_forces_fh = open(self._s2ef_forces_path, "wb")        
+            self._s2ef_ids_fh = open(self._s2ef_ids_path, "w", buffering=1)
+            self._s2ef_energy_fh = open(self._s2ef_energy_path, "wb")
+            self._s2ef_natoms_fh = open(self._s2ef_natoms_path, "wb")
+            self._s2ef_forces_fh = open(self._s2ef_forces_path, "wb")
 
-            self._s2ef_n_sys = 0                 
-            self._s2ef_n_atoms = 0               
+            self._s2ef_n_sys = 0
+            self._s2ef_n_atoms = 0
             self._s2ef_max_id_len = 1
 
     def test_step(self, batch, batch_idx):
@@ -488,32 +503,36 @@ class PETLightning(LightningModule):
         F_pred = F_pred_norm * self.force_std
         F_true = F_true_norm * self.force_std
 
-        if self.save_test: 
+        if self.save_test:
             for s in ids_batch:  # NEW
                 if len(s) > self._s2ef_max_id_len:
                     self._s2ef_max_id_len = len(s)
 
-            natoms_t = torch.round(n_atoms_per_sys).to(torch.long)                      
-            natoms_i = natoms_t.detach().cpu().numpy().astype(np.int32, copy=False)     
+            natoms_t = torch.round(n_atoms_per_sys).to(torch.long)
+            natoms_i = natoms_t.detach().cpu().numpy().astype(np.int32, copy=False)
 
-            E_pred_total_eV = (E_pred_pa_eV * n_atoms_per_sys + baselines ).detach().cpu().numpy() 
-            E_pred_total_eV = E_pred_total_eV.astype(self.s2ef_energy_dtype, copy=False)         
+            E_pred_total_eV = (
+                (E_pred_pa_eV * n_atoms_per_sys + baselines).detach().cpu().numpy()
+            )
+            E_pred_total_eV = E_pred_total_eV.astype(self.s2ef_energy_dtype, copy=False)
 
-            F_cpu = F_pred.detach().cpu().numpy()                                     
-            forces_list = []                                                        
-            for b in range(F_cpu.shape[0]):                                          
-                na = int(natoms_i[b])                                                
-                forces_list.append(F_cpu[b, :na, :])                                  
-            F_cat = np.concatenate(forces_list, axis=0).astype(self.s2ef_force_dtype, copy=False)  
+            F_cpu = F_pred.detach().cpu().numpy()
+            forces_list = []
+            for b in range(F_cpu.shape[0]):
+                na = int(natoms_i[b])
+                forces_list.append(F_cpu[b, :na, :])
+            F_cat = np.concatenate(forces_list, axis=0).astype(
+                self.s2ef_force_dtype, copy=False
+            )
 
-            for s in ids_batch:                                                                   
+            for s in ids_batch:
                 self._s2ef_ids_fh.write(s + "\n")
-            E_pred_total_eV.tofile(self._s2ef_energy_fh)                                          
-            natoms_i.tofile(self._s2ef_natoms_fh)                                                
-            F_cat.tofile(self._s2ef_forces_fh)                                                  
+            E_pred_total_eV.tofile(self._s2ef_energy_fh)
+            natoms_i.tofile(self._s2ef_natoms_fh)
+            F_cat.tofile(self._s2ef_forces_fh)
 
-            self._s2ef_n_sys += int(len(ids_batch))                                               
-            self._s2ef_n_atoms += int(natoms_i.sum())    
+            self._s2ef_n_sys += int(len(ids_batch))
+            self._s2ef_n_atoms += int(natoms_i.sum())
 
         per_atom_vec_err_eVA = (F_pred - F_true).abs().mean(dim=-1) * mask
 
@@ -598,7 +617,6 @@ class PETLightning(LightningModule):
         }
 
     def on_test_epoch_end(self):
-            
         results = {}
         for name, stats in self.s2ef_stats.items():
             n_sys = int(stats["n_systems"].item())
@@ -661,30 +679,45 @@ class PETLightning(LightningModule):
             self._s2ef_natoms_fh.close()
             self._s2ef_forces_fh.close()
 
-            energy = np.fromfile(self._s2ef_energy_path, dtype=self.s2ef_energy_dtype)  
-            natoms = np.fromfile(self._s2ef_natoms_path, dtype=np.int32)               
+            energy = np.fromfile(self._s2ef_energy_path, dtype=self.s2ef_energy_dtype)
+            natoms = np.fromfile(self._s2ef_natoms_path, dtype=np.int32)
 
             # ids from text
-            with open(self._s2ef_ids_path, "r") as f: 
+            with open(self._s2ef_ids_path, "r") as f:
                 ids_list = [line.rstrip("\n") for line in f]
             maxlen = max(self._s2ef_max_id_len, 1)
-            ids = np.asarray(ids_list, dtype=f"<U{maxlen}") 
+            ids = np.asarray(ids_list, dtype=f"<U{maxlen}")
 
             total_atoms = int(natoms.sum())
-            forces = np.memmap(self._s2ef_forces_path, mode="r", dtype=self.s2ef_force_dtype)  
-            forces = np.asarray(forces).reshape(total_atoms, 3)  
+            forces = np.memmap(
+                self._s2ef_forces_path, mode="r", dtype=self.s2ef_force_dtype
+            )
+            forces = np.asarray(forces).reshape(total_atoms, 3)
 
             # sanity
-            assert len(ids) == len(energy) == len(natoms), (len(ids), len(energy), len(natoms)) 
+            assert len(ids) == len(energy) == len(natoms), (
+                len(ids),
+                len(energy),
+                len(natoms),
+            )
 
-            out_npz = os.path.join(self.s2ef_out_dir, f"{self.s2ef_out_name}_rank{self._s2ef_rank}.npz")  
-            np.savez_compressed(out_npz, ids=ids, energy=energy, forces=forces, natoms=natoms)  
+            out_npz = os.path.join(
+                self.s2ef_out_dir, f"{self.s2ef_out_name}_rank{self._s2ef_rank}.npz"
+            )
+            np.savez_compressed(
+                out_npz, ids=ids, energy=energy, forces=forces, natoms=natoms
+            )
 
-            if getattr(self, "trainer", None) is not None and getattr(self.trainer, "is_global_zero", False):
+            if getattr(self, "trainer", None) is not None and getattr(
+                self.trainer, "is_global_zero", False
+            ):
                 print(f"[S2EF] wrote: {out_npz}")
-            self.trainer.strategy.barrier() 
+            self.trainer.strategy.barrier()
 
-            if bool(getattr(self, "s2ef_merge_ranks", False)) and self.trainer.is_global_zero:
+            if (
+                bool(getattr(self, "s2ef_merge_ranks", False))
+                and self.trainer.is_global_zero
+            ):
                 self._merge_s2ef_rank_shards()
 
             self.trainer.strategy.barrier()

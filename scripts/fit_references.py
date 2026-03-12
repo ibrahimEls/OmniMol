@@ -38,8 +38,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument(
         "--train",
-        default="/train_4M/",
-        help="Path to OMol25 train split (e.g., /.../train_4M)",
+        default="oMol/train_4M/",
+        help="Path to OMol25 train split (e.g., <data_root>/oMol/train_4M)",
     )
     ap.add_argument(
         "--out",

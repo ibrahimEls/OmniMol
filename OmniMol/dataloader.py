@@ -1,5 +1,4 @@
 import json
-import math
 import os
 from typing import Dict, Optional, Sequence
 
@@ -8,9 +7,8 @@ import pytorch_lightning as pl
 import torch
 from ase import Atoms
 from fairchem.core.datasets import AseDBDataset
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, Sampler
 
-from torch.utils.data import Sampler
 
 class NoPadDistributedSampler(Sampler):
     def __init__(self, dataset):
@@ -33,6 +31,7 @@ class NoPadDistributedSampler(Sampler):
         rank, world = self._rank_world()
         n = len(self.dataset)
         return (n - rank + world - 1) // world
+
 
 def collate_point_cloud(batch):
     B = len(batch)
@@ -75,7 +74,7 @@ def collate_point_cloud(batch):
         "data_id": data_id,
         "baseline": baseline,
         "m_id": m_id,
-        "E_true":E_true
+        "E_true": E_true,
     }
 
     return out
@@ -150,7 +149,7 @@ class OMol25FairchemDataset(Dataset):
         device: Optional[torch.device] = None,
         dtype: torch.dtype = torch.float32,
         seed: int = 1234,
-        test_set = False,
+        test_set=False,
     ):
         self.ase_src = ase_src
         self._ase_ds = None
@@ -168,7 +167,7 @@ class OMol25FairchemDataset(Dataset):
 
         tmp = AseDBDataset({"src": self.ase_src})
         base_len = len(tmp) if subset_size is None else min(subset_size, len(tmp))
-        self.length = base_len 
+        self.length = base_len
         self.add_mean = np.array(
             [-0.7085, -0.7085, -0.7087, -0.7084, -0.7084, -0.7087, -0.7089, -0.7089]
         )
@@ -267,8 +266,8 @@ class OMol25FairchemDataset(Dataset):
             "num_part": num_part,
             "data_id": data_id,
             "baseline": torch.tensor(baseline),
-            "m_id":  m_id,
-            "E_true":  torch.tensor(E)
+            "m_id": m_id,
+            "E_true": torch.tensor(E),
         }
 
 
@@ -295,7 +294,7 @@ class OMol25DataModule(pl.LightningDataModule):
         subset_test: Optional[int] = None,
         fit_stats_on: int = 200_000,
         seed: int = 42,
-        pin_memory: bool = False,
+        pin_memory: bool = True,
         device: Optional[torch.device] = None,
         dtype: torch.dtype = torch.float32,
         offsets_dir: Optional[str] = None,
@@ -414,6 +413,7 @@ class OMol25DataModule(pl.LightningDataModule):
             pin_memory=self.pin_memory,
             collate_fn=collate_point_cloud,
             drop_last=False,
+            persistent_workers=self.num_workers > 0,
         )
 
     def val_dataloader(self):
@@ -428,7 +428,8 @@ class OMol25DataModule(pl.LightningDataModule):
             pin_memory=self.pin_memory,
             collate_fn=collate_point_cloud,
             drop_last=False,
-            sampler=sampler
+            persistent_workers=self.num_workers > 0,
+            sampler=sampler,
         )
 
     def test_dataloader(self):
@@ -446,7 +447,7 @@ class OMol25DataModule(pl.LightningDataModule):
             n_augments=0,
             do_augment=False,
             seed=self.seed,
-            test_set=True
+            test_set=True,
         )
         sampler = NoPadDistributedSampler(self.test_ds)
         return DataLoader(
@@ -457,5 +458,6 @@ class OMol25DataModule(pl.LightningDataModule):
             pin_memory=self.pin_memory,
             collate_fn=collate_point_cloud,
             drop_last=False,
-            sampler=sampler
+            persistent_workers=self.num_workers > 0,
+            sampler=sampler,
         )

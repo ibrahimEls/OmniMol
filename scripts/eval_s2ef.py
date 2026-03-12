@@ -16,6 +16,7 @@ S2EF_BUCKETS = {
 }
 BUCKET_NAMES = ["metal_complexes", "electrolytes", "biomolecules", "neutral_organics"]
 
+
 def str2bool(v):
     if isinstance(v, bool):
         return v
@@ -104,9 +105,9 @@ def main():
     args = parser.parse_args()
 
     data_roots = {
-        "train": os.path.join(args.data_root, "oMol/train/train_4M/"),
-        "validation": os.path.join(args.data_root, "oMol/val/val/"),
-        "test": os.path.join(args.data_root, "oMol/test/test/"),
+        "train": os.path.join(args.data_root, "oMol/train_4M/"),
+        "validation": os.path.join(args.data_root, "oMol/val/"),
+        "test": os.path.join(args.data_root, "oMol/test/"),
     }
 
     dm = OMol25DataModule(
@@ -124,8 +125,12 @@ def main():
     dm.prepare_data()
     dm.setup("fit")
 
-    model = PETLightning.load_from_checkpoint(args.ckpt_path, save_test=args.save_test, 
-                                              save_tag=args.tag, use_test_set=args.use_test)
+    model = PETLightning.load_from_checkpoint(
+        args.ckpt_path,
+        save_test=args.save_test,
+        save_tag=args.tag,
+        use_test_set=args.use_test,
+    )
     model.conservative = args.conservative
     model.eval_no_forces = args.no_forces
 
@@ -148,7 +153,7 @@ def main():
         enable_checkpointing=False,
         inference_mode=False,
         precision="32-true",
-        use_distributed_sampler=False
+        use_distributed_sampler=False,
     )
 
     if args.use_test:
